@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Agent Workflow Review Console</title>
+    <link rel="stylesheet" href="/ui/styles.css">
+  </head>
+  <body>
+    <header>
+      <div>
+        <p class="eyebrow">LOCAL AGENT WORKFLOW</p>
+        <h1>Requirement-to-Code Review Console</h1>
+        <p class="subtitle">Upload requirement, xem kết quả từng Agent và approve trước khi apply vào backend.</p>
+      </div>
+      <span id="apiStatus" class="status-pill">Checking API...</span>
+    </header>
+
+    <main>
+      <section class="panel">
+        <h2>1. Bắt đầu workflow</h2>
+        <form id="startForm">
+          <label>
+            Requirement document
+            <input id="requirementFile" type="file" accept=".md,.txt" required>
+          </label>
+          <label>
+            Backend project source link
+            <input
+              id="targetRoot"
+              type="text"
+              value="workspace"
+              placeholder="workspace hoặc C:\Users\...\backendProjectMock"
+            >
+            <small>Nhập đường dẫn folder backend hoặc file URI `file:///...`.</small>
+          </label>
+          <label>
+            LLM provider
+            <select id="providerName">
+              <option value="demo">Mock / Demo (offline)</option>
+              <option value="gemini">Gemini AI Studio</option>
+              <option value="ollama">Ollama local</option>
+            </select>
+          </label>
+          <label id="geminiKeyGroup" class="hidden">
+            Gemini API key
+            <input
+              id="geminiApiKey"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Nhập API key chỉ cho lần chạy này"
+            >
+            <small>Key không được lưu vào project hoặc trace.</small>
+          </label>
+          <button type="submit" id="startButton">Start Agent Workflow</button>
+        </form>
+        <p id="startError" class="error" role="alert"></p>
+      </section>
+
+      <section id="workflowPanel" class="panel hidden">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">CURRENT RUN</p>
+            <h2 id="runId">-</h2>
+          </div>
+          <span id="workflowStatus" class="status-pill">waiting</span>
+        </div>
+
+        <div class="two-column">
+          <article>
+            <h3>Agent review cần xử lý</h3>
+            <p id="interruptKind" class="interrupt-kind">-</p>
+            <div id="evidenceSummary" class="evidence-summary"></div>
+            <div id="evidenceCards" class="evidence-cards"></div>
+            <pre id="interruptDetails" class="json-block">{}</pre>
+          </article>
+
+          <article>
+            <h3>User decision</h3>
+            <div id="clarificationControls" class="hidden">
+              <p>Trả lời câu hỏi làm rõ:</p>
+              <div id="questionList"></div>
+              <button id="submitAnswers">Submit answers</button>
+            </div>
+            <div id="decisionControls" class="decision-row">
+              <button id="approveButton" class="approve">Approve</button>
+              <button id="retryButton" class="retry hidden">Retry</button>
+              <button id="rejectButton" class="reject">Reject</button>
+            </div>
+            <p id="resumeError" class="error" role="alert"></p>
+          </article>
+        </div>
+      </section>
+
+      <section id="completedPanel" class="panel hidden">
+        <h2>Workflow completed</h2>
+        <div class="result-grid">
+          <div><span>Written staging files</span><strong id="writtenFiles">-</strong></div>
+          <div><span>Applied backend files</span><strong id="appliedFiles">-</strong></div>
+          <div><span>Evaluation</span><strong id="evaluationResult">-</strong></div>
+          <div><span>Verification</span><strong id="verificationResult">-</strong></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Workflow history</h2>
+        <div id="history" class="history"></div>
+      </section>
+    </main>
+
+    <script src="/ui/app.js"></script>
+  </body>
+</html>

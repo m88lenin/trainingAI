@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "skills": [
+    {
+      "name": "clarify-requirement",
+      "version": "1.0.0",
+      "release": "local-demo",
+      "source": "local-project",
+      "path": "skills/clarify-requirement/SKILL.md",
+      "allowed_tools": ["read", "state", "interrupt"]
+    },
+    {
+      "name": "tech-proposal",
+      "version": "1.0.0",
+      "release": "local-demo",
+      "source": "local-project",
+      "path": "skills/tech-proposal/SKILL.md",
+      "allowed_tools": ["read", "state", "interrupt"]
+    },
+    {
+      "name": "business-analyst",
+      "version": "1.0.0",
+      "release": "local-demo",
+      "source": "local-project",
+      "path": "skills/business-analyst/SKILL.md",
+      "allowed_tools": ["read", "rag", "state", "interrupt"]
+    },
+    {
+      "name": "coder",
+      "version": "1.0.0",
+      "release": "local-demo",
+      "source": "local-project",
+      "path": "skills/coder/SKILL.md",
+      "allowed_tools": ["read", "write", "state"]
+    },
+    {
+      "name": "tester",
+      "version": "1.0.0",
+      "release": "local-demo",
+      "source": "local-project",
+      "path": "skills/tester/SKILL.md",
+      "allowed_tools": ["read", "execute", "state"]
+    }
+  ]
+}

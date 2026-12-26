@@ -1,0 +1,5 @@
+{"input":"The API must return 200 for valid requests.","expected":{"acceptance_criteria":[{"id":"AC-001","criterion":"The API returns HTTP 200 for valid requests.","testable":true,"source":"The API must return 200 for valid requests."}]}}
+{"input":"Invalid JSON must return HTTP 400.","expected":{"acceptance_criteria":[{"id":"AC-001","criterion":"Invalid JSON returns HTTP 400.","testable":true,"source":"Invalid JSON must return HTTP 400."}]}}
+{"input":"A successful request must include a trace_id.","expected":{"acceptance_criteria":[{"id":"AC-001","criterion":"A successful request includes a trace_id.","testable":true,"source":"A successful request must include a trace_id."}]}}
+{"input":"The endpoint must reject missing authentication.","expected":{"acceptance_criteria":[{"id":"AC-001","criterion":"The endpoint rejects missing authentication.","testable":true,"source":"The endpoint must reject missing authentication."}]}}
+{"input":"The service must write logs without secrets.","expected":{"acceptance_criteria":[{"id":"AC-001","criterion":"The service writes logs without secrets.","testable":true,"source":"The service must write logs without secrets."}]}}

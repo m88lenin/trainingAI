@@ -1,0 +1,30 @@
+[
+  {
+    "event": "skill_workflow",
+    "skill": "clarify-requirement",
+    "steps": [
+      {"step": 1, "instruction": "Read reconciled requirement and codebase findings.", "status": "completed"},
+      {"step": 2, "instruction": "Produce questions grouped by Functional, Non-functional, Ambiguities, and Missing Edge Cases.", "status": "completed"},
+      {"step": 3, "instruction": "Pause for human answers.", "status": "completed"},
+      {"step": 4, "instruction": "Store answers in workflow state.", "status": "completed"}
+    ]
+  },
+  {
+    "event": "review",
+    "passed": false,
+    "issues": ["Missing invalid-input test"],
+    "phase": "phase_4"
+  },
+  {
+    "event": "agent_step",
+    "agent": "coder",
+    "phase": "phase_4",
+    "retry": 2
+  },
+  {
+    "event": "review",
+    "passed": true,
+    "issues": [],
+    "phase": "phase_4"
+  }
+]

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-requirement-to-code"
+version = "0.1.0"
+description = "Local AI requirement-to-code workflow for AI Agent Engineering training"
+requires-python = ">=3.10"
+dependencies = [
+  "langgraph>=0.2,<1.0",
+  "langchain-core>=0.3,<1.0",
+  "fastmcp>=2.10,<3.0",
+  "chromadb>=0.5,<1.0",
+  "PyYAML>=6,<7",
+  "fastapi>=0.115,<1.0",
+  "uvicorn>=0.30,<1.0",
+  "python-multipart>=0.0.9,<1.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<9"]
+
+[project.scripts]
+ai-workflow = "ai_req_workflow.harness.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ai_req_workflow = ["ui/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+

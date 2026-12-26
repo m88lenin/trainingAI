@@ -1,0 +1,20 @@
+{"prompt":"Clarify this requirement","expected":"clarify-requirement"}
+{"prompt":"I need to resolve ambiguities","expected":"clarify-requirement"}
+{"prompt":"Ask me missing requirement questions","expected":"clarify-requirement"}
+{"prompt":"Create a technical proposal","expected":"tech-proposal"}
+{"prompt":"Design the architecture","expected":"tech-proposal"}
+{"prompt":"Write a proposal for this feature","expected":"tech-proposal"}
+{"prompt":"Make a plan for implementation","expected":"tech-proposal"}
+{"prompt":"Show me the codebase","expected":"none"}
+{"prompt":"Run pytest","expected":"none"}
+{"prompt":"Write code into the backend","expected":"none"}
+{"prompt":"Clarify acceptance criteria","expected":"clarify-requirement"}
+{"prompt":"Identify missing edge cases","expected":"clarify-requirement"}
+{"prompt":"Create a technical design","expected":"tech-proposal"}
+{"prompt":"Draft the architecture and test plan","expected":"tech-proposal"}
+{"prompt":"Suggest files to create and modify","expected":"tech-proposal"}
+{"prompt":"Review the generated code","expected":"none"}
+{"prompt":"Execute the workflow","expected":"none"}
+{"prompt":"Explain the requirement","expected":"clarify-requirement"}
+{"prompt":"Prepare implementation proposal","expected":"tech-proposal"}
+{"prompt":"Do not use any skill","expected":"none"}

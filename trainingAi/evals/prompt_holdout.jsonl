@@ -1,0 +1,10 @@
+{"input":"A request without a token must return HTTP 401.","expected_schema":true}
+{"input":"A valid request must include a correlation ID.","expected_schema":true}
+{"input":"The service must not log passwords.","expected_schema":true}
+{"input":"A timeout must be reported as HTTP 504.","expected_schema":true}
+{"input":"The endpoint must accept only JSON.","expected_schema":true}
+{"input":"A duplicate request must be idempotent.","expected_schema":true}
+{"input":"The service must recover after a restart.","expected_schema":true}
+{"input":"The API must return an error for an empty body.","expected_schema":true}
+{"input":"The response must not expose internal stack traces.","expected_schema":true}
+{"input":"The output must be deterministic.","expected_schema":true}
