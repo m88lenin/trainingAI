@@ -2,6 +2,7 @@ from ai_req_workflow.agents.base import AgentContext
 from ai_req_workflow.guardrails.input_sanitizer import read_and_sanitize
 from ai_req_workflow.agents.evidence import evidence_for_claims, source_evidence
 import json
+from ai_req_workflow.agents.memory_store import JsonMemoryStore
 
 
 SYSTEM_PROMPT = """You are the Requirement & RAG Analyst.
@@ -22,6 +23,8 @@ class RequirementAnalystAgent:
             ("read", "rag"),
         )
         sanitized = read_and_sanitize(self.context.root / requirement_path)
+        memory_key = JsonMemoryStore.requirement_key(sanitized.text)
+        prior_memory = self.context.recall_memory(memory_key)
         self.context.trace.record(
             "guardrail",
             agent="requirement_analyst",
@@ -36,18 +39,33 @@ class RequirementAnalystAgent:
             tool="search_knowledge_base",
             hit_count=len(rag_hits),
         )
-        prompt = "DATA:\n" + json.dumps(
-            {
-                "requirement": sanitized.text,
-                "rag_hits": rag_hits,
-                "injection_flagged": sanitized.flagged,
+        data = {
+            "requirement": sanitized.text,
+            "rag_hits": rag_hits[-3:],
+            "injection_flagged": sanitized.flagged,
+            "memory": {
+                "acceptance_criteria": prior_memory.get(
+                    "acceptance_criteria",
+                    [],
+                ),
+                "ambiguities": prior_memory.get("ambiguities", []),
+                "missing_edge_cases": prior_memory.get(
+                    "missing_edge_cases",
+                    [],
+                ),
             },
-            ensure_ascii=False,
-        )
-        result, tokens = self.context.generate(
-            prompt,
-            "requirement_analyst",
-            SYSTEM_PROMPT,
+        }
+        result, tokens = self.context.generate_scoped(
+            data,
+            agent="requirement_analyst",
+            agent_system_prompt=SYSTEM_PROMPT,
+            required_fields=(
+                "requirement",
+                "rag_hits",
+                "injection_flagged",
+                "memory",
+            ),
+            max_context_tokens=1200,
         )
         acceptance_result, acceptance_tokens = (
             self.context.generate_acceptance_criteria(sanitized.text)
@@ -56,6 +74,14 @@ class RequirementAnalystAgent:
         result["rag_hits"] = rag_hits
         result["injection_flagged"] = sanitized.flagged
         result["acceptance_criteria"] = acceptance_result["acceptance_criteria"]
+        self.context.remember_memory(
+            memory_key,
+            {
+                "acceptance_criteria": result["acceptance_criteria"],
+                "ambiguities": result.get("ambiguities", []),
+                "missing_edge_cases": result.get("missing_edge_cases", []),
+            },
+        )
         claims = (
             result.get("functional_requirements", [])
             + result.get("non_functional_requirements", [])

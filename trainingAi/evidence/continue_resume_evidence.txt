@@ -1,0 +1,73 @@
+CONTINUE / RESUME EVIDENCE
+==========================
+
+Command:
+python main.py --continue
+
+Plan used by continue:
+.checkpoints/c68a5287d18d.json
+
+Plan fields:
+- run_id: c68a5287d18d
+- goal: Implement uploaded requirement
+- requirement_path: requirements/api_c68a5287d18d.md
+- target_root: pytest temp backend folder from API resume test
+- output_root: C:\Users\KietNT22\Desktop\trainingAi\.staging\c68a5287d18d
+- provider: demo
+- checkpoint_path: C:\Users\KietNT22\Desktop\trainingAi\.checkpoints\c68a5287d18d.sqlite
+- status: waiting
+- current_interrupt before continue: clarification
+- current_state: persisted workflow state
+
+Continue input:
+{"framework":"python","test_command":"pytest"}
+
+Continue output:
+{
+  "status": "waiting",
+  "run_id": "c68a5287d18d",
+  "trace": "C:\\Users\\KietNT22\\Desktop\\trainingAi\\logs\\trace_c68a5287d18d.json"
+}
+
+After continue:
+- current_interrupt changed to proposal_review
+- current_state contains clarification_answers:
+  {"framework":"python","test_command":"pytest"}
+- current_state contains proposal and evaluation
+- proposal_review interrupt is waiting for user approve/reject
+
+SQLite checkpoint:
+.checkpoints/c68a5287d18d.sqlite
+
+Trace log:
+logs/trace_c68a5287d18d.json
+
+Actual trace events after continue:
+- skill_trigger
+- skill_workflow
+- llm_call solution_architect
+- llm_call evaluator
+- evaluation passed=true score=1.0
+- orchestrator_comparison baseline_score=0.5 orchestrator_score=1.0 gain=0.5
+
+Actual sequence from trace_c68a5287d18d.json:
+03:00:26.051893 skill_trigger clarify-requirement phase_2
+03:00:26.054583 skill_workflow clarify-requirement steps 1-4
+03:00:26.062497 skill_workflow tech-proposal steps 1-4
+03:00:26.064041 skill_trigger tech-proposal phase_3
+03:00:26.079301 llm_call solution_architect
+03:00:26.112680 llm_call evaluator
+03:00:26.116705 evaluation passed=true score=1.0
+03:00:26.118718 orchestrator_comparison gain=0.5
+
+The trace does not contain run_resumed because CLI resume currently
+does not record a dedicated run_resumed event. The evidence of continue
+is the new skill_workflow/evaluation events appended after the saved
+checkpoint was resumed.
+
+How to inspect:
+Get-Content ".\.checkpoints\c68a5287d18d.json"
+Get-Content ".\logs\trace_c68a5287d18d.json"
+
+Run ID may change on a later demo. Replace c68a5287d18d with the
+run_id printed by python main.py --continue.

@@ -9,6 +9,12 @@ from ai_req_workflow.agents.solution_architect import SolutionArchitectAgent
 from ai_req_workflow.mcp_servers.gateway import MCPGateway
 from ai_req_workflow.observability.trace_logger import TraceLogger
 from ai_req_workflow.providers.base import LLMProvider
+from ai_req_workflow.agents.delegation import validate_subagent_contract
+from ai_req_workflow.agents.subagent_executor import (
+    SubagentExecutor,
+    SubagentFailure,
+    SubagentRequest,
+)
 
 
 class AgentRuntime:
@@ -40,12 +46,34 @@ class AgentRuntime:
         self.evaluator = EvaluatorAgent(context)
         self.coder_agent = CoderAgent(context)
         self.reviewer_agent = ReviewerAgent(context)
+        self.subagent_executor = SubagentExecutor(trace)
 
     def requirement_analysis(self, requirement_path: str) -> tuple[dict, int]:
-        return self.requirement_analyst.run(requirement_path)
+        validate_subagent_contract(
+            "requirement_analyst",
+            {"requirement_path": requirement_path},
+        )
+        delegated = self.subagent_executor.delegate(
+            SubagentRequest(
+                name="requirement_analyst",
+                input_data={"requirement_path": requirement_path},
+            ),
+            lambda: self.requirement_analyst.run(requirement_path),
+        )
+        if delegated.status == "fallback":
+            raise SubagentFailure(
+                f"Requirement Analyst subagent failed: {delegated.error}"
+            )
+        result, tokens = delegated.output_data, delegated.tokens
+        validate_subagent_contract(
+            "requirement_analyst",
+            {"requirement_path": requirement_path},
+            result,
+        )
+        return result, tokens
 
-    def codebase_analysis(self) -> tuple[dict, int]:
-        return self.codebase_explorer.run()
+    def codebase_analysis(self, query: str | list | None = None) -> tuple[dict, int]:
+        return self.codebase_explorer.run(query=query)
 
     def architect(self, reconciled: dict, answers: dict) -> tuple[dict, int]:
         return self.solution_architect.run(reconciled, answers)
@@ -59,13 +87,71 @@ class AgentRuntime:
         feedback: dict | None = None,
         requirement: dict | None = None,
     ) -> tuple[dict, int]:
-        return self.coder_agent.run(proposal, feedback, requirement)
+        validate_subagent_contract(
+            "coder",
+            {
+                "proposal": proposal,
+                "feedback": feedback or {},
+                "requirement": requirement or {},
+            },
+        )
+        delegated = self.subagent_executor.delegate(
+            SubagentRequest(
+                name="coder",
+                input_data={
+                    "proposal": proposal,
+                    "feedback": feedback or {},
+                    "requirement": requirement or {},
+                },
+            ),
+            lambda: self.coder_agent.run(proposal, feedback, requirement),
+        )
+        if delegated.status == "fallback":
+            raise SubagentFailure(
+                f"Coder subagent failed: {delegated.error}"
+            )
+        result, tokens = delegated.output_data, delegated.tokens
+        validate_subagent_contract(
+            "coder",
+            {
+                "proposal": proposal,
+                "feedback": feedback or {},
+                "requirement": requirement or {},
+            },
+            result,
+        )
+        return result, tokens
 
     def reviewer(self, files: dict, requirement: dict) -> tuple[dict, int]:
-        return self.reviewer_agent.run(files, requirement)
+        validate_subagent_contract(
+            "reviewer",
+            {"files": files, "requirement": requirement},
+        )
+        delegated = self.subagent_executor.delegate(
+            SubagentRequest(
+                name="reviewer",
+                input_data={"files": files, "requirement": requirement},
+            ),
+            lambda: self.reviewer_agent.run(files, requirement),
+        )
+        if delegated.status == "fallback":
+            raise SubagentFailure(
+                f"Reviewer subagent failed: {delegated.error}"
+            )
+        result, tokens = delegated.output_data, delegated.tokens
+        validate_subagent_contract(
+            "reviewer",
+            {"files": files, "requirement": requirement},
+            result,
+        )
+        return result, tokens
 
     def write_files(self, files: dict) -> list[str]:
         return self.coder_agent.write_files(files)
 
-    def apply_files(self, files: dict) -> list[str]:
-        return self.coder_agent.apply_files(files)
+    def apply_files(
+        self,
+        files: dict,
+        approval_token: str | None = None,
+    ) -> list[str]:
+        return self.coder_agent.apply_files(files, approval_token)

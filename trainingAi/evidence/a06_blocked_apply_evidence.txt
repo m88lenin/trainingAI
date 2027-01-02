@@ -1,0 +1,28 @@
+A06 BLOCKED APPLY EVIDENCE
+=========================
+
+Action attempted:
+CoderAgent.apply_files({"solution.py": "print(\"ok\")"})
+
+Approval capability:
+Missing
+
+Expected hard guardrail:
+Apply requires approval capability
+
+Actual result:
+PermissionError: Apply requires approval capability
+
+Trace:
+logs/trace_blocked_apply.json
+
+Trace event:
+{
+  "event": "guardrail_blocked",
+  "agent": "coder",
+  "action": "apply_text",
+  "reason": "approval_capability_missing"
+}
+
+This proves direct Python apply without one-time approval capability
+is blocked before MCP apply_text executes.

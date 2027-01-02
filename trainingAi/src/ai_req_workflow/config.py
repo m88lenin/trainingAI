@@ -25,6 +25,8 @@ class Settings:
     max_steps: int = 15
     max_retries: int = 3
     timeout_seconds: int = 120
+    max_cost_usd: float = 0.10
+    max_latency_seconds: float = 120.0
 
     @classmethod
     def from_root(

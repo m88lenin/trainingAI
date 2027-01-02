@@ -16,6 +16,8 @@ from ai_req_workflow.orchestrator.workflow import (
     resume_graph,
 )
 from ai_req_workflow.providers.factory import create_provider
+from ai_req_workflow.orchestrator.plan_store import WorkflowPlan, WorkflowPlanStore
+from ai_req_workflow.observability.event_schema import failure_mode_for
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -23,6 +25,7 @@ DEFAULT_TARGET_ROOT = PROJECT_ROOT / "workspace"
 UI_DIR = PROJECT_ROOT / "src" / "ai_req_workflow" / "ui"
 app = FastAPI(title="AI Requirement-to-Code Local API", version="1.0")
 RUNS: dict[str, dict] = {}
+PLAN_STORE = WorkflowPlanStore(PROJECT_ROOT)
 
 
 def _resolve_source_link(source_link: str) -> Path:
@@ -46,6 +49,7 @@ def _resolve_source_link(source_link: str) -> Path:
 class ResumeRequest(BaseModel):
     decision: str | None = None
     answers: dict | None = None
+    gemini_api_key: str | None = None
 
 
 def _interrupt_payload(result: dict) -> dict | None:
@@ -152,8 +156,8 @@ def create_workflow(
         target_root=settings.target_root,
         output_root=settings.output_root,
     )
-    graph = build_graph(runtime, settings)
     initial = {
+        "run_id": run_id,
         "requirement_path": requirement_path.relative_to(PROJECT_ROOT).as_posix(),
         "step_count": 0,
         "token_count": 0,
@@ -161,10 +165,31 @@ def create_workflow(
         "started_at": time.monotonic(),
     }
 
+    checkpoint_path = PROJECT_ROOT / ".checkpoints" / f"{run_id}.sqlite"
+    graph = build_graph(runtime, settings, checkpoint_path=checkpoint_path)
+    PLAN_STORE.save(
+        WorkflowPlan(
+            run_id=run_id,
+            goal="Implement uploaded requirement",
+            requirement_path=requirement_path.relative_to(PROJECT_ROOT).as_posix(),
+            target_root=str(backend_root),
+            output_root=str(staging_root),
+            provider=provider_name,
+            checkpoint_path=str(checkpoint_path),
+            progress=["workflow started"],
+            status="waiting",
+        )
+    )
     try:
         result = invoke_graph(graph, initial, run_id)
     except Exception as exc:
         trace.record("run_error", error_type=type(exc).__name__, error=str(exc))
+        trace.record_failure(
+            failure_mode_for(type(exc).__name__, str(exc)),
+            type(exc).__name__,
+            str(exc),
+            phase="api_create",
+        )
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     RUNS[run_id] = {
@@ -173,6 +198,13 @@ def create_workflow(
         "target_root": backend_root,
         "last_result": result,
     }
+    interrupt = _interrupt_payload(result)
+    PLAN_STORE.update_state(
+        run_id,
+        result,
+        interrupt,
+        result.get("status", "waiting"),
+    )
 
     if not _interrupt_payload(result):
         trace.record(
@@ -191,14 +223,61 @@ def create_workflow(
 def resume_workflow(run_id: str, request: ResumeRequest) -> dict:
     entry = RUNS.get(run_id)
     if not entry:
-        raise HTTPException(status_code=404, detail="Workflow run not found")
+        try:
+            plan = PLAN_STORE.load(run_id)
+            settings = Settings.from_root(
+                PROJECT_ROOT,
+                provider=plan.provider,
+                target_root=Path(plan.target_root),
+                output_root=Path(plan.output_root),
+            )
+            provider = create_provider(
+                plan.provider,
+                settings.ollama_url,
+                settings.ollama_model,
+                settings.gemini_url,
+                settings.gemini_model,
+                request.gemini_api_key,
+            )
+            gateway = MCPGateway(
+                PROJECT_ROOT,
+                target_root=settings.target_root,
+                output_root=settings.output_root,
+            )
+            trace = TraceLogger(settings.log_dir, run_id)
+            runtime = AgentRuntime(
+                PROJECT_ROOT,
+                provider,
+                gateway,
+                trace,
+                target_root=settings.target_root,
+                output_root=settings.output_root,
+            )
+            graph = build_graph(
+                runtime,
+                settings,
+                checkpoint_path=Path(plan.checkpoint_path),
+            )
+            entry = {
+                "graph": graph,
+                "trace": trace,
+                "target_root": Path(plan.target_root),
+                "last_result": {},
+            }
+            RUNS[run_id] = entry
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Workflow run or durable plan not found",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     try:
         interrupt = _interrupt_payload(entry["last_result"])
-        if not interrupt:
-            raise HTTPException(status_code=409, detail="Workflow is not waiting")
-
-        kind = interrupt["kind"]
+        kind = interrupt["kind"] if interrupt else (
+            "clarification" if request.answers is not None else "review"
+        )
         if kind == "clarification":
             if request.answers is None:
                 raise HTTPException(status_code=400, detail="answers is required")
@@ -210,10 +289,34 @@ def resume_workflow(run_id: str, request: ResumeRequest) -> dict:
 
         result = resume_graph(entry["graph"], run_id, answer)
         entry["last_result"] = result
+        plan = PLAN_STORE.load(run_id)
+        decision_name = (
+            "clarification_answers"
+            if kind == "clarification"
+            else kind
+        )
+        decision_value = request.answers if kind == "clarification" else request.decision
+        PLAN_STORE.update_decision(
+            run_id,
+            decision_name,
+            decision_value,
+        )
+        PLAN_STORE.update_state(
+            run_id,
+            result,
+            _interrupt_payload(result),
+            result.get("status", "waiting"),
+        )
     except HTTPException:
         raise
     except Exception as exc:
         entry["trace"].record("run_error", error_type=type(exc).__name__, error=str(exc))
+        entry["trace"].record_failure(
+            failure_mode_for(type(exc).__name__, str(exc)),
+            type(exc).__name__,
+            str(exc),
+            phase="api_resume",
+        )
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     entry["trace"].record(

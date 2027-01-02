@@ -1,5 +1,7 @@
 from langgraph.graph import END, START, StateGraph
+import sqlite3
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from ai_req_workflow.agents.runtime import AgentRuntime
 from ai_req_workflow.config import Settings
@@ -7,7 +9,11 @@ from ai_req_workflow.orchestrator.nodes import WorkflowNodes
 from ai_req_workflow.orchestrator.state import WorkflowState
 
 
-def build_graph(runtime: AgentRuntime, settings: Settings):
+def build_graph(
+    runtime: AgentRuntime,
+    settings: Settings,
+    checkpoint_path=None,
+):
     graph = StateGraph(WorkflowState)
     nodes = WorkflowNodes(runtime, settings)
 
@@ -58,7 +64,15 @@ def build_graph(runtime: AgentRuntime, settings: Settings):
     )
     graph.add_edge("apply_output", "complete")
     graph.add_edge("complete", END)
-    return graph.compile(checkpointer=MemorySaver())
+    if checkpoint_path is None:
+        return graph.compile(checkpointer=MemorySaver())
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(
+        str(checkpoint_path),
+        check_same_thread=False,
+    )
+    saver = SqliteSaver(connection)
+    return graph.compile(checkpointer=saver)
 
 
 def run_graph(
@@ -66,11 +80,15 @@ def run_graph(
     initial: WorkflowState,
     thread_id: str,
     auto: bool = False,
+    on_interrupt=None,
+    on_answer=None,
 ) -> WorkflowState:
     config = {"configurable": {"thread_id": thread_id}}
     result = graph.invoke(initial, config)
     while "__interrupt__" in result:
         payload = result["__interrupt__"][0].value
+        if on_interrupt:
+            on_interrupt(payload, result)
         if auto:
             answer = (
                 {"framework": "python", "test_command": "pytest"}
@@ -102,6 +120,8 @@ def run_graph(
                 ).strip().lower()
             else:
                 answer = input("Decision [approve/reject]: ").strip().lower()
+        if on_answer:
+            on_answer(payload, answer)
         result = graph.invoke(Command(resume=answer), config)
     return result
 
@@ -113,6 +133,24 @@ def invoke_graph(
 ) -> WorkflowState:
     config = {"configurable": {"thread_id": thread_id}}
     return graph.invoke(initial, config)
+
+
+def get_graph_state(graph, thread_id: str) -> dict:
+    config = {"configurable": {"thread_id": thread_id}}
+    state = graph.get_state(config)
+    return {
+        "values": state.values,
+        "next": list(state.next),
+        "tasks": [
+            {
+                "name": task.name,
+                "interrupts": [
+                    interrupt.value for interrupt in task.interrupts
+                ],
+            }
+            for task in state.tasks
+        ],
+    }
 
 
 def resume_graph(

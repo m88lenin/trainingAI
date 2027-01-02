@@ -105,9 +105,20 @@ class MCPGateway:
             {"relative_path": relative_path, "text": text},
         )
 
-    def apply_text(self, relative_path: str, text: str) -> dict:
+    def apply_text(
+        self,
+        relative_path: str,
+        text: str,
+        approval_token: str | None = None,
+    ) -> dict:
+        if approval_token is None:
+            raise PermissionError("Apply requires approval capability")
         return self._call(
             filesystem_write_server.mcp,
             "apply_text",
-            {"relative_path": relative_path, "text": text},
+            {
+                "relative_path": relative_path,
+                "text": text,
+                "approval_token": approval_token,
+            },
         )

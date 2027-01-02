@@ -1,5 +1,6 @@
 from pathlib import Path
 from fastmcp import FastMCP
+from ai_req_workflow.guardrails.approval import ApprovalCapabilityStore
 
 
 mcp = FastMCP("filesystem-write-mcp")
@@ -55,8 +56,17 @@ def write_text(relative_path: str, text: str) -> dict:
     return _write_text(relative_path, text)
 
 
-def _apply_text(relative_path: str, text: str) -> dict:
+def _apply_text(
+    relative_path: str,
+    text: str,
+    approval_token: str,
+) -> dict:
     """Apply approved text only into the configured backend target root."""
+    ApprovalCapabilityStore(_root).validate(
+        approval_token,
+        relative_path,
+        text,
+    )
     path = _safe_target_path(relative_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -66,8 +76,12 @@ def _apply_text(relative_path: str, text: str) -> dict:
 mcp.tool(_apply_text, name="apply_text")
 
 
-def apply_text(relative_path: str, text: str) -> dict:
-    return _apply_text(relative_path, text)
+def apply_text(
+    relative_path: str,
+    text: str,
+    approval_token: str,
+) -> dict:
+    return _apply_text(relative_path, text, approval_token)
 
 
 def main() -> None:

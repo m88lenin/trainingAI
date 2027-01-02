@@ -1,4 +1,5 @@
 import time
+from ai_req_workflow.observability.event_schema import failure_mode_for
 from langgraph.types import interrupt
 from ai_req_workflow.agents.runtime import AgentRuntime
 from ai_req_workflow.config import Settings
@@ -10,6 +11,10 @@ from ai_req_workflow.skills.runtime import (
     skill_triggered,
 )
 from ai_req_workflow.skills.workflow import execute_skill_workflow
+from ai_req_workflow.orchestrator.evaluation import compare_to_simple_baseline
+from ai_req_workflow.guardrails.approval import ApprovalCapabilityStore
+from ai_req_workflow.guardrails.input_sanitizer import read_and_sanitize
+from ai_req_workflow.agents.subagent_executor import SubagentFailure
 
 
 class WorkflowNodes:
@@ -20,7 +25,19 @@ class WorkflowNodes:
         self.settings = settings
 
     def requirement_agent(self, state: WorkflowState) -> dict:
-        result, tokens = self.runtime.requirement_analysis(state["requirement_path"])
+        try:
+            result, tokens = self.runtime.requirement_analysis(
+                state["requirement_path"]
+            )
+        except SubagentFailure as exc:
+            self.runtime.trace.record(
+                "subagent_parent_fallback",
+                subagent="requirement_analyst",
+                error=str(exc),
+            )
+            raise RuntimeError(
+                "Requirement Analyst subagent failed; parent workflow stopped"
+            ) from exc
         self.runtime.trace.record(
             "agent_step",
             agent="requirement_analyst",
@@ -33,7 +50,12 @@ class WorkflowNodes:
         }
 
     def codebase_agent(self, state: WorkflowState) -> dict:
-        result, tokens = self.runtime.codebase_analysis()
+        requirement = read_and_sanitize(
+            self.settings.root / state["requirement_path"]
+        )
+        result, tokens = self.runtime.codebase_analysis(
+            query=requirement.text,
+        )
         self.runtime.trace.record(
             "agent_step",
             agent="codebase_explorer",
@@ -66,7 +88,13 @@ class WorkflowNodes:
                 "reconciled": state["reconciled"],
             }
         )
-        return {"review_decision": str(decision).lower(), "step_count": 1}
+        decision = str(decision).lower()
+        self.runtime.trace.record(
+            "important_decision",
+            decision="requirement_review",
+            value=decision,
+        )
+        return {"review_decision": decision, "step_count": 1}
 
     def clarify(self, state: WorkflowState) -> dict:
         skill_path = self.settings.root / "skills" / "clarify-requirement" / "SKILL.md"
@@ -136,6 +164,18 @@ class WorkflowNodes:
             score=evaluation.get("score"),
             phase="phase_3",
         )
+        comparison = compare_to_simple_baseline(
+            state["proposal"],
+            evaluation,
+        )
+        evaluation.update(comparison)
+        self.runtime.trace.record(
+            "orchestrator_comparison",
+            baseline_score=comparison["baseline_score"],
+            orchestrator_score=comparison["orchestrator_score"],
+            gain=comparison["orchestrator_gain"],
+            phase="phase_3",
+        )
         return {"evaluation": evaluation, "step_count": 1, "token_count": tokens}
 
     def proposal_review(self, state: WorkflowState) -> dict:
@@ -147,14 +187,30 @@ class WorkflowNodes:
                 "evidence": state["proposal"].get("evidence", []),
             }
         )
-        return {"review_decision": str(decision).lower(), "step_count": 1}
+        decision = str(decision).lower()
+        self.runtime.trace.record(
+            "important_decision",
+            decision="proposal_review",
+            value=decision,
+        )
+        return {"review_decision": decision, "step_count": 1}
 
     def coder(self, state: WorkflowState) -> dict:
-        result, tokens = self.runtime.coder(
-            state["proposal"],
-            feedback=state.get("review"),
-            requirement=state.get("requirement_analysis"),
-        )
+        try:
+            result, tokens = self.runtime.coder(
+                state["proposal"],
+                feedback=state.get("review"),
+                requirement=state.get("requirement_analysis"),
+            )
+        except SubagentFailure as exc:
+            self.runtime.trace.record(
+                "subagent_parent_fallback",
+                subagent="coder",
+                error=str(exc),
+            )
+            raise RuntimeError(
+                "Coder subagent failed; parent workflow stopped"
+            ) from exc
         self.runtime.trace.record("agent_step", agent="coder", phase="phase_4")
         return {
             "generated_files": result.get("files", {}),
@@ -166,10 +222,20 @@ class WorkflowNodes:
         }
 
     def reviewer(self, state: WorkflowState) -> dict:
-        result, tokens = self.runtime.reviewer(
-            state["generated_files"],
-            state["requirement_analysis"],
-        )
+        try:
+            result, tokens = self.runtime.reviewer(
+                state["generated_files"],
+                state["requirement_analysis"],
+            )
+        except SubagentFailure as exc:
+            self.runtime.trace.record(
+                "subagent_parent_fallback",
+                subagent="reviewer",
+                error=str(exc),
+            )
+            raise RuntimeError(
+                "Reviewer subagent failed; parent workflow stopped"
+            ) from exc
         self.runtime.trace.record(
             "review",
             passed=result.get("passed"),
@@ -199,10 +265,34 @@ class WorkflowNodes:
                 "written_files": state["written_files"],
             }
         )
-        return {"review_decision": str(decision).lower(), "step_count": 1}
+        decision = str(decision).lower()
+        self.runtime.trace.record(
+            "important_decision",
+            decision="code_review",
+            value=decision,
+        )
+        return {"review_decision": decision, "step_count": 1}
 
     def apply_output(self, state: WorkflowState) -> dict:
-        applied = self.runtime.apply_files(state["generated_files"])
+        store = ApprovalCapabilityStore(self.settings.root)
+        capability = store.issue(
+            state["run_id"],
+            state["generated_files"],
+        )
+        applied = self.runtime.apply_files(
+            state["generated_files"],
+            approval_token=capability.token,
+        )
+        store.consume(
+            state["run_id"],
+            capability.token,
+            state["generated_files"],
+        )
+        self.runtime.trace.record(
+            "approval_capability_consumed",
+            run_id=state["run_id"],
+            file_count=len(state["generated_files"]),
+        )
         self.runtime.trace.record(
             "apply_approved_code",
             file_count=len(applied),
@@ -223,6 +313,12 @@ class WorkflowNodes:
         if state["review_decision"] == "retry":
             elapsed = time.monotonic() - state["started_at"]
             if state["retry_count"] >= self.settings.max_retries:
+                self.runtime.trace.record_failure(
+                    "budget_exceeded",
+                    "RetryBudgetExceeded",
+                    "max_retries reached",
+                    retry_count=state["retry_count"],
+                )
                 return "end"
             if (
                 state["step_count"] >= self.settings.max_steps
@@ -230,6 +326,13 @@ class WorkflowNodes:
             ):
                 self.runtime.trace.record(
                     "budget_exceeded",
+                    step_count=state["step_count"],
+                    elapsed_seconds=elapsed,
+                )
+                self.runtime.trace.record_failure(
+                    failure_mode_for("budget", "timeout or step budget"),
+                    "BudgetExceeded",
+                    "step/time budget exceeded",
                     step_count=state["step_count"],
                     elapsed_seconds=elapsed,
                 )

@@ -3,6 +3,7 @@ from typing import Annotated, TypedDict
 
 
 class WorkflowState(TypedDict, total=False):
+    run_id: str
     requirement_path: str
     requirement_analysis: dict
     codebase_analysis: dict

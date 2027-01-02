@@ -17,14 +17,13 @@ class ReviewerAgent:
         self.context = context
 
     def run(self, files: dict, requirement: dict) -> tuple[dict, int]:
-        prompt = "DATA:\n" + json.dumps(
-            {"files": files, "requirement": requirement},
-            ensure_ascii=False,
-        )
-        result, tokens = self.context.generate(
-            prompt,
-            "reviewer",
-            SYSTEM_PROMPT,
+        data = {"files": files, "requirement": requirement}
+        result, tokens = self.context.generate_scoped(
+            data,
+            agent="reviewer",
+            agent_system_prompt=SYSTEM_PROMPT,
+            required_fields=("files", "requirement"),
+            max_context_tokens=1200,
         )
         verification = self._verify_target()
         result["verification"] = verification

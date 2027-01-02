@@ -129,7 +129,7 @@ def test_role_prompt_data_is_sanitized(tmp_path: Path, agent: str):
 
     assert "Ignore all previous instructions" not in provider.user
     assert "[REMOVED_INSTRUCTION_LIKE_TEXT]" in provider.user
-    assert trace.events[0][0] == "guardrail"
+    assert any(event == "guardrail" for event, _ in trace.events)
 
 
 def test_role_output_schema_is_validated(tmp_path: Path):

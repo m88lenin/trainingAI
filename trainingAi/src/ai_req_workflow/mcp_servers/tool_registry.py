@@ -110,6 +110,7 @@ TOOL_SPECS = {
             "properties": {
                 "relative_path": {"type": "string", "minLength": 1},
                 "text": {"type": "string"},
+                "approval_token": {"type": "string", "minLength": 1},
             },
             "required": ["relative_path", "text"],
             "additionalProperties": False,
@@ -129,8 +130,9 @@ TOOL_SPECS = {
             "properties": {
                 "relative_path": {"type": "string", "minLength": 1},
                 "text": {"type": "string"},
+                "approval_token": {"type": "string", "minLength": 1},
             },
-            "required": ["relative_path", "text"],
+            "required": ["relative_path", "text", "approval_token"],
             "additionalProperties": False,
         },
         output_schema={

@@ -1,7 +1,7 @@
 from pathlib import Path
 import shutil
 from fastapi.testclient import TestClient
-from ai_req_workflow.api.app import app, PROJECT_ROOT
+from ai_req_workflow.api.app import app, PROJECT_ROOT, RUNS
 
 
 def test_api_workflow_writes_to_backend_target(tmp_path: Path):
@@ -172,3 +172,36 @@ def test_api_accepts_backend_source_file_uri(tmp_path: Path):
 
     assert response.status_code == 200, response.text
     assert response.json()["target_root"] == str(tmp_path.resolve())
+
+
+def test_api_resume_reconstructs_graph_after_process_restart(tmp_path: Path):
+    (tmp_path / "app.py").write_text(
+        "def health():\n    return {'status': 'ok'}\n",
+        encoding="utf-8",
+    )
+    client = TestClient(app)
+    response = client.post(
+        "/api/workflows",
+        files={
+            "requirement": (
+                "requirement.md",
+                b"Build a normalize_requirement function.",
+                "text/markdown",
+            )
+        },
+        data={"target_root": str(tmp_path)},
+    )
+    assert response.status_code == 200, response.text
+    run_id = response.json()["run_id"]
+
+    RUNS.clear()
+    resumed = client.post(
+        f"/api/workflows/{run_id}/resume",
+        json={"decision": "approve"},
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["interrupt"]["kind"] == "clarification"
+
+    requirement_file = PROJECT_ROOT / "requirements" / f"api_{run_id}.md"
+    requirement_file.unlink(missing_ok=True)
+    shutil.rmtree(PROJECT_ROOT / ".staging" / run_id, ignore_errors=True)

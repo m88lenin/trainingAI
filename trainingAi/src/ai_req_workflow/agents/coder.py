@@ -1,5 +1,6 @@
 from ai_req_workflow.agents.base import AgentContext
 from ai_req_workflow.agents.evidence import source_evidence
+from ai_req_workflow.agents.loop import run_bounded_agent_loop
 import json
 
 
@@ -20,9 +21,24 @@ class CoderAgent:
         feedback: dict | None = None,
         requirement: dict | None = None,
     ) -> tuple[dict, int]:
-        data = {"proposal": proposal, "review_feedback": feedback or {}}
+        data = {
+            "proposal": proposal,
+            "review_feedback": feedback or {},
+            "requirement": requirement or {},
+        }
         prompt = "DATA:\n" + json.dumps(data, ensure_ascii=False)
-        result, tokens = self.context.generate(prompt, "coder", SYSTEM_PROMPT)
+        loop_result = run_bounded_agent_loop(
+            lambda: self.context.generate_scoped(
+                data,
+                agent="coder",
+                agent_system_prompt=SYSTEM_PROMPT,
+                required_fields=("proposal", "review_feedback", "requirement"),
+                max_context_tokens=1200,
+            ),
+            max_attempts=3,
+            stop=lambda value: isinstance(value[0].get("files"), dict),
+        )
+        result, tokens = loop_result.value
         evidence = []
         for item in proposal.get("evidence", []):
             evidence.append(
@@ -47,6 +63,16 @@ class CoderAgent:
             "requirement": requirement or {},
             "feedback": feedback or {},
         }
+        try:
+            self.context._hooks().enforce_code_rules(result.get("files", {}))
+        except ValueError as exc:
+            self.context.trace.record(
+                "guardrail_blocked",
+                agent="coder",
+                action="generated_code",
+                reason=str(exc),
+            )
+            raise
         return result, tokens
 
     def write_files(self, files: dict) -> list[str]:
@@ -64,11 +90,27 @@ class CoderAgent:
         )
         return written
 
-    def apply_files(self, files: dict) -> list[str]:
+    def apply_files(
+        self,
+        files: dict,
+        approval_token: str | None = None,
+    ) -> list[str]:
+        if approval_token is None:
+            self.context.trace.record(
+                "guardrail_blocked",
+                agent="coder",
+                action="apply_text",
+                reason="approval_capability_missing",
+            )
+            raise PermissionError("Apply requires approval capability")
         self.context.enforce_role_tools("coder", ("write",))
         applied = []
         for relative_path, text in files.items():
-            result = self.context.gateway.apply_text(relative_path, text)
+            result = self.context.gateway.apply_text(
+                relative_path,
+                text,
+                approval_token=approval_token,
+            )
             applied.append(result["path"])
         self.context.trace.record(
             "tool_call",

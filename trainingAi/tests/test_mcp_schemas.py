@@ -23,7 +23,14 @@ def test_mcp_tool_schema_catalog_has_required_tools():
         ("list_files", {"relative_dir": "workspace", "extensions": [".py"]}),
         ("read_text", {"relative_path": "requirements/sample_req.md"}),
         ("write_text", {"relative_path": "solution.py", "text": "print('ok')"}),
-        ("apply_text", {"relative_path": "solution.py", "text": "print('ok')"}),
+        (
+            "apply_text",
+            {
+                "relative_path": "solution.py",
+                "text": "print('ok')",
+                "approval_token": "test-token",
+            },
+        ),
     ],
 )
 def test_mcp_tool_arguments_match_schema(tool_name: str, arguments: dict):

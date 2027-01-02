@@ -1,6 +1,7 @@
 from pathlib import Path
 import pytest
 from ai_req_workflow.mcp_servers.gateway import MCPGateway
+from ai_req_workflow.guardrails.approval import ApprovalCapabilityStore
 from ai_req_workflow.mcp_servers import docs_rag_server
 
 
@@ -48,11 +49,37 @@ def test_apply_requires_approved_target_root(tmp_path: Path):
     assert (tmp_path / "staging" / "solution.py").read_text() == "staged"
     assert not (tmp_path / "backend" / "solution.py").exists()
 
-    gateway.apply_text("solution.py", "approved")
+    capability = ApprovalCapabilityStore(tmp_path).issue(
+        "run-001",
+        {"solution.py": "approved"},
+    )
+    gateway.apply_text(
+        "solution.py",
+        "approved",
+        approval_token=capability.token,
+    )
     assert (tmp_path / "backend" / "solution.py").read_text() == "approved"
 
     with pytest.raises(PermissionError):
-        gateway.apply_text("../outside.py", "bad")
+        gateway.apply_text(
+            "../outside.py",
+            "bad",
+            approval_token=capability.token,
+        )
+
+
+def test_apply_requires_approval_capability(tmp_path: Path):
+    (tmp_path / "requirements").mkdir()
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "knowledge_base").mkdir()
+    (tmp_path / "staging").mkdir()
+    gateway = MCPGateway(
+        tmp_path,
+        target_root=tmp_path / "backend",
+        output_root=tmp_path / "staging",
+    )
+    with pytest.raises(PermissionError, match="approval capability"):
+        gateway.apply_text("solution.py", "approved")
 
 
 def test_mcp_permission_manifest_reports_actual_roots(tmp_path: Path):

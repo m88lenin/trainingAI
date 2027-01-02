@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import json
+import time
 from pathlib import Path
 from ai_req_workflow.guardrails.input_sanitizer import sanitize_prompt_data
 from ai_req_workflow.mcp_servers.gateway import MCPGateway
@@ -7,6 +8,35 @@ from ai_req_workflow.observability.trace_logger import TraceLogger
 from ai_req_workflow.providers.base import LLMProvider
 from ai_req_workflow.prompts.templates import load_prompt_template
 from ai_req_workflow.skills.runtime import Skill, enforce_allowed_tools, load_skill
+from ai_req_workflow.agents.memory_store import JsonMemoryStore
+from ai_req_workflow.guardrails.hooks import GuardrailHooks
+from ai_req_workflow.agents.context_engineering import (
+    prune_context,
+    scoped_context,
+)
+
+REQUIRED_OUTPUT_FIELDS = {
+    "requirement_analyst": (
+        "functional_requirements",
+        "non_functional_requirements",
+        "ambiguities",
+        "missing_edge_cases",
+        "clarifying_questions",
+        "cited_sources",
+    ),
+    "solution_architect": (
+        "overview",
+        "architecture",
+        "files_to_create",
+        "files_to_modify",
+        "test_plan",
+        "requirement_coverage",
+        "risks",
+    ),
+    "evaluator": ("passed", "coverage", "missing_items", "score"),
+    "coder": ("files", "change_rationale"),
+    "reviewer": ("passed", "issues", "suggested_fixes", "evidence"),
+}
 
 
 SYSTEM_PROMPT = """You are a local requirement-to-code engineering assistant.
@@ -46,6 +76,20 @@ class AgentContext:
     provider: LLMProvider
     gateway: MCPGateway
     trace: TraceLogger
+    memory: JsonMemoryStore | None = None
+    hooks: GuardrailHooks | None = None
+
+    def _hooks(self) -> GuardrailHooks:
+        return self.hooks or GuardrailHooks()
+
+    def _memory_store(self) -> JsonMemoryStore:
+        return self.memory or JsonMemoryStore(self.root)
+
+    def recall_memory(self, key: str) -> dict:
+        return self._memory_store().recall(key)
+
+    def remember_memory(self, key: str, value: dict) -> None:
+        self._memory_store().remember(key, value)
 
     def _role_skill(self, agent: str) -> Skill | None:
         skill_name = ROLE_SKILL_NAMES.get(agent)
@@ -77,7 +121,7 @@ class AgentContext:
         if role_skill:
             system += "\n\nROLE SKILL CONTRACT:\n" + role_skill.contract
         few_shot = role_skill.few_shot if role_skill else FEW_SHOT
-        sanitized = sanitize_prompt_data(prompt)
+        sanitized = self._hooks().before_llm(prompt)
         if sanitized.flagged:
             self.trace.record(
                 "guardrail",
@@ -85,14 +129,44 @@ class AgentContext:
                 flagged=True,
                 matched_patterns=list(sanitized.matched_patterns),
             )
+        sanitized_context = sanitized.text
+        raw_context = (
+            json.loads(sanitized_context[len("DATA:\n"):])
+            if sanitized_context.startswith("DATA:\n")
+            else sanitized_context
+        )
+        if isinstance(raw_context, dict):
+            prune = prune_context(raw_context)
+            context_data = prune.data
+            context_text = "DATA:\n" + json.dumps(context_data, ensure_ascii=False)
+            self.trace.record(
+                "context_pruning",
+                agent=agent,
+                before_tokens=prune.before_tokens,
+                after_tokens=prune.after_tokens,
+                removed_items=list(prune.removed_items),
+            )
+        else:
+            context_text = sanitized_context
+        sanitized = self._hooks().before_llm(context_text)
+        started_at = time.monotonic()
         result = self.provider.generate(system, few_shot, sanitized.text)
         self.trace.record(
             "llm_call",
             agent=agent,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
+            latency_ms=(time.monotonic() - started_at) * 1000,
+            cost_usd=0.0,
         )
-        parsed = parse_json(result.text)
+        parsed = self._hooks().after_llm(
+            parse_json(result.text),
+            required_fields=(
+                role_skill.output_fields
+                if role_skill
+                else REQUIRED_OUTPUT_FIELDS.get(agent, ())
+            ),
+        )
         if role_skill:
             missing = set(role_skill.output_fields) - set(parsed)
             if missing:
@@ -101,6 +175,30 @@ class AgentContext:
                     f"{', '.join(sorted(missing))}"
                 )
         return parsed, result.input_tokens + result.output_tokens
+
+    def generate_scoped(
+        self,
+        data: dict,
+        *,
+        agent: str,
+        agent_system_prompt: str,
+        required_fields: tuple[str, ...],
+        max_context_tokens: int = 1200,
+    ) -> tuple[dict, int]:
+        prune = scoped_context(
+            data,
+            required_fields=required_fields,
+            max_context_tokens=max_context_tokens,
+        )
+        self.trace.record(
+            "context_pruning",
+            agent=agent,
+            before_tokens=prune.before_tokens,
+            after_tokens=prune.after_tokens,
+            removed_items=list(prune.removed_items),
+        )
+        prompt = "DATA:\n" + json.dumps(prune.data, ensure_ascii=False)
+        return self.generate(prompt, agent, agent_system_prompt)
 
     def generate_acceptance_criteria(
         self,
@@ -132,7 +230,7 @@ class AgentContext:
         agent: str,
     ) -> tuple[dict, int]:
         template = load_prompt_template(template_path)
-        sanitized = sanitize_prompt_data(requirement_text)
+        sanitized = self._hooks().before_llm(requirement_text)
         if sanitized.flagged:
             self.trace.record(
                 "guardrail",
@@ -151,5 +249,6 @@ class AgentContext:
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
         )
-        return parse_json(result.text), result.input_tokens + result.output_tokens
+        parsed = self._hooks().after_llm(parse_json(result.text))
+        return parsed, result.input_tokens + result.output_tokens
 
